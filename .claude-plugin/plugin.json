@@ -1,7 +1,7 @@
 {
   "name": "wallpapers-for-claude",
   "version": "0.3.0",
-  "description": "Animated wallpapers behind the chat in the Claude desktop app, with the app recolored to match. Browse and install them from the gallery with /wallpaper.",
+  "description": "Animated wallpapers behind the chat in the Claude desktop app, with the app recolored to match. Browse and install them from the gallery with /wallpaper. Needs a recent Claude Code (tested on 2.1.335).",
   "author": {
     "name": "Axel"
   },

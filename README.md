@@ -6,6 +6,12 @@ on demand from the gallery at **https://claude-wallpapers.vercel.app**.
 
 > Unofficial: a community mod, not made or endorsed by Anthropic.
 
+## Requirements
+
+A recent Claude Code: tested on **2.1.335** (the build the desktop app ships). Older builds such as 2.1.278 don't have
+the `Backdrop` render component or `$.process.hookEnv`, so nothing is drawn and downloads can't be saved; update
+Claude Code (or use the desktop app's bundled build) instead.
+
 ## Install
 
 From this repository as a marketplace:
@@ -67,8 +73,12 @@ types/index.d.ts                  the values kept in $.state
 ## Developing
 
 ```powershell
+claude --version   # 2.1.335 or newer
 claude plugin validate .
 claude plugin test .
 ```
+
+If the `claude` on your PATH is older, run the desktop app's bundled build instead, e.g.
+`%LOCALAPPDATA%\Claude-Data\<id>\claude-code.1.335\<hash>\claude.exe plugin test .`
 
 New wallpapers are made and published in the website's repository, not here.
