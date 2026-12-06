@@ -1,50 +1,74 @@
-# claude-wallpapers
+# wallpapers-for-claude
 
-Fondos animados para la app de escritorio de Claude (pestaña Code): un paisaje en SVG detrás del chat, con nubes y luz en movimiento, y los colores de la app ajustados a cada fondo.
+Animated wallpapers for the Claude desktop app (plugin `wallpapers-for-claude`, repository `claude-wallpapers`). A scene (pure, animated SVG) is drawn behind the chat and the
+whole app is recolored to match it. One wallpaper, **Sky**, is built in and works offline; the rest are downloaded
+on demand from the gallery at **https://claude-wallpapers.vercel.app**.
 
-> Plugin no oficial. No está afiliado a Anthropic.
+> Unofficial: a community mod, not made or endorsed by Anthropic.
 
-## Qué trae
+## Install
 
-- **Plugin** (`.claude-plugin/`, `hooks/`): registra los comandos `/paisaje` y `/paisajes` y un panel lateral para elegir el fondo.
-- **Una escena de ejemplo**, `cielo`, original y libre de usar.
-- **Herramientas** (`herramientas/`): scripts en Python para convertir tus propias imágenes en escenas SVG animadas, y una guía (`herramientas/GUIA.md`).
+From this repository as a marketplace:
 
-## Instalación
+```
+/plugin marketplace add <owner>/claude-wallpapers
+/plugin install wallpapers-for-claude@wallpapers-for-claude
+```
 
-1. Clona el repo:
-   ```
-   git clone https://github.com/AxelDGG/claude-wallpapers.git
-   ```
-2. Carga la carpeta como plugin. Por ejemplo, en `~/.claude/settings.json`:
-   ```json
-   { "env": { "CLAUDE_CODE_PLUGIN_DIRS": "C:\\ruta\\a\\claude-wallpapers" } }
-   ```
-3. Abre una sesión nueva en la app de escritorio.
+Or, while developing, point Claude Code at a local clone:
 
-## Uso
+```powershell
+$env:CLAUDE_CODE_PLUGIN_DIRS = "C:\path\to\claude-wallpapers"
+```
 
-| Comando | Qué hace |
-|---|---|
-| `/paisajes` | Abre el panel para elegir fondo |
-| `/paisaje list` | Lista los fondos |
-| `/paisaje <nombre>` | Pone un fondo |
-| `/paisaje aleatorio` / `siguiente` | Cambia de fondo |
-| `/paisaje global` / `chat` | Aplica la elección a todos los chats o solo a este |
-| `/paisaje seguir` | Este chat vuelve al fondo global |
-| `/paisaje off` | Quita el fondo |
+Wallpapers draw in the desktop app (and mobile); in a terminal the commands still work, but nothing is drawn behind
+the chat.
 
-## Crear tus propios fondos
+## The `/wallpaper` command
 
-1. Pon tu imagen y su `meta.json` en `lote/<grupo>-<NN>/` (mira `herramientas/lote-meta-ejemplo.json`).
-2. Vectorízala siguiendo `herramientas/GUIA.md` (necesitas Python con `pillow`, `vtracer` y `opencv-python-headless`).
-3. Ejecuta `python herramientas/integrar.py`: copia las escenas a `hooks/scenes/lote/` y regenera `hooks/lote.ts`.
-4. Agrega el nombre del grupo a `ANIMES` en `hooks/register.tsx`.
+| Command | What it does |
+| --- | --- |
+| `/wallpaper` | Open the panel (Installed and Gallery tabs). In a window without panels, lists what's installed. |
+| `/wallpaper <id>` | Apply an installed wallpaper. |
+| `/wallpaper list` | List installed wallpapers. |
+| `/wallpaper web` | Link to the gallery website. |
+| `/wallpaper install <id>` | Download a wallpaper from the gallery, then apply it. The website's copy button gives you this command. |
+| `/wallpaper remove <id>` | Delete an installed wallpaper (if it was showing, Sky takes its place). |
+| `/wallpaper update` | Re-download installed wallpapers that changed on the gallery. |
+| `/wallpaper random` / `next` | Apply a random / the next installed wallpaper. |
+| `/wallpaper off` | No wallpaper; the app's own theme. |
+| `/wallpaper global` / `chat` | Whether picks apply to all chats (default) or to this chat only. |
+| `/wallpaper follow` | This chat drops its own pick and follows the all-chats wallpaper again. |
+| `/wallpaper source <url>` / `source reset` | Use another gallery (e.g. `http://localhost:3000` while testing the website), or go back to the default. |
+| `/wallpaper help` | The list above. |
 
-Las carpetas `lote/` y `hooks/scenes/lote/` no se suben a git. Usa imágenes tuyas o con licencia que permita adaptarlas; las escenas hechas con arte de otras personas son solo para uso personal.
+## Where downloads go
 
-## Reglas de una escena
+Installed scenes are written to the plugin's data folder (`CLAUDE_PLUGIN_DATA`, kept across plugin updates) as
+`<id>.svg`; their names, colors and checksums are kept in the plugin's store. The catalog is cached for ten minutes.
 
-- SVG puro: sin `<image>`, `data:`, `href` ni fuentes.
-- Máximo ~105,000 caracteres.
-- Animación lenta con CSS, y una pose quieta para quien usa movimiento reducido.
+Every downloaded file is checked before it is written: it must start with `<svg`, be at most 120,000 characters,
+match the catalog's SHA-256, and contain none of `<?`, `href`, `data:`, `<image`, `foreignObject` or a backslash.
+Ids are limited to `a-z`, `0-9` and `-`.
+
+## Layout
+
+```
+.claude-plugin/plugin.json        manifest
+.claude-plugin/marketplace.json   marketplace entry
+hooks/hooks.json                  names the hooks module
+hooks/register.tsx                the command, panel, downloads and backdrop
+hooks/register.test.tsx           tests (claude plugin test .)
+hooks/make-colors.js              app colors from a few anchors (generated; don't edit)
+hooks/scenes/sky.ts               the built-in Sky scene
+types/index.d.ts                  the values kept in $.state
+```
+
+## Developing
+
+```powershell
+claude plugin validate .
+claude plugin test .
+```
+
+New wallpapers are made and published in the website's repository, not here.

@@ -1,20 +1,24 @@
 // The values this mod keeps in $.state.
 
-/** The backdrop showing in this session: its id, '' before any, 'off' once cleared. */
-export type Actual = string
+/** The wallpaper showing in this session: its id, '' before any, 'off' once cleared. */
+export type Current = string
 
-/** The anime whose pictures the panel shows: its key, '' to follow the backdrop showing. */
-export type Grupo = string
+/** The gallery group the panel has open: its id, '' to follow the wallpaper showing. */
+export type Group = string
 
-/** This chat's own backdrop: a scene id or 'off'; '' follows the global one. Kept with the conversation. */
-export type Propio = string
+/** This chat's own wallpaper: an id or 'off'; '' follows the global one. Kept with the conversation. */
+export type Own = string
+
+/** The panel's open tab. */
+export type Tab = 'installed' | 'gallery'
 
 declare module 'claude-code' {
   interface PluginState {
-    'paisajes-anime': {
-      actual: Actual
-      grupo: Grupo
-      propio: Propio
+    'wallpapers-for-claude': {
+      current: Current
+      group: Group
+      own: Own
+      tab: Tab
     }
   }
 }

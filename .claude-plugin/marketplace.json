@@ -1,5 +1,16 @@
 {
-  "name": "paisajes-anime",
-  "owner": { "name": "Axel" },
-  "plugins": [{ "name": "paisajes-anime", "source": "./", "description": "Fondos de paisajes anime para la app de escritorio, con movimiento y colores a juego." }]
+  "name": "wallpapers-for-claude",
+  "owner": {
+    "name": "Axel"
+  },
+  "metadata": {
+    "description": "Animated wallpapers for the Claude desktop app."
+  },
+  "plugins": [
+    {
+      "name": "wallpapers-for-claude",
+      "source": "./",
+      "description": "Animated wallpapers behind the chat in the Claude desktop app, recolored to match. One command: /wallpaper."
+    }
+  ]
 }

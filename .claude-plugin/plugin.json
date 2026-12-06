@@ -1,6 +1,9 @@
 {
-  "name": "paisajes-anime",
-  "version": "0.2.0",
-  "description": "Fondos de paisajes anime para la app de escritorio, con nubes en movimiento y colores a juego.",
+  "name": "wallpapers-for-claude",
+  "version": "0.3.0",
+  "description": "Animated wallpapers behind the chat in the Claude desktop app, with the app recolored to match. Browse and install them from the gallery with /wallpaper.",
+  "author": {
+    "name": "Axel"
+  },
   "types": "./types/index.d.ts"
 }

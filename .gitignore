@@ -1,11 +1,4 @@
-# Work folders with source wallpapers and renders (large, not part of the plugin)
-lote/
-candidatos/
-originales/
-*.png
-*.jpg
-__pycache__/
-node_modules/
+# Types the engine lays beside the mod at each load
+.claude-plugin/types/
 
-# Scenes generated from your own wallpapers stay local
-hooks/scenes/lote/
+node_modules/
