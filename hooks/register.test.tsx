@@ -2,6 +2,9 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine as TestEngine } from 'claude-code/testing'
 
+import { svgProblem } from './register'
+import { SKY } from './scenes/sky'
+
 const SITE = 'https://claude-wallpapers.vercel.app'
 const DATA = '/data/wallpapers-for-claude'
 
@@ -46,10 +49,15 @@ async function world(on: On, files: Record<string, string>, store: Record<string
   const catalog = { version: 1, updated: '2026-12-01T00:00:00Z', groups: [{ id: 'nature', label: 'Nature' }], wallpapers }
 
   mock.store(on, store)
-  mock.clock(on, { now: 1_000_000 })
+  const clock = mock.clock(on, { now: 1_000_000 })
+  const toasts: string[] = []
   on('command.register', () => ({ value: { command: 'wallpaper' } }))
   on('ui.log', () => ({ value: undefined }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_, e) => {
+    toasts.push(String(e.text ?? ''))
+
+    return { value: undefined }
+  })
   on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: DATA } }))
   on('fs.write', (_, e) => {
     disk.set(name(e.path), e.text)
@@ -99,7 +107,7 @@ async function world(on: On, files: Record<string, string>, store: Record<string
   on('ui.panes', () => ({ value: [] }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
-  return { disk, fetched, themes }
+  return { disk, fetched, themes, toasts, clock, catalog }
 }
 
 async function run($: TestEngine, args: string): Promise<string> {
@@ -229,5 +237,53 @@ test('the gallery tab says so when the catalog cannot be fetched', async ($, on)
 
   expect(await ui.find({ type: 'Text', text: /isn't reachable/ })).toBeDefined()
   expect(await ui.find({ key: 'retry' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the built-in sky keeps every scene and engine rule', () => {
+  expect(svgProblem(SKY)).toBeUndefined()
+})
+
+test('scenes the app would refuse to draw are rejected', () => {
+  const wrap = (inner: string) => `<svg xmlns="http://www.w3.org/2000/svg">${inner}</svg>`
+
+  expect(svgProblem(wrap('<rect fill="url(#g)"/>'))).toBeUndefined()
+  expect(svgProblem(wrap('<rect fill="url(https://x.example/a.svg)"/>'))).toContain('url()')
+  expect(svgProblem(wrap('<text>&#65;</text>'))).toContain('character reference')
+  expect(svgProblem(wrap('<text>&amp;</text>'))).toBeUndefined()
+  expect(svgProblem(wrap('<style><![CDATA[a{}]]></style>'))).toContain('cdata')
+  expect(svgProblem(wrap('<style>a{}<rect/></style>'))).toContain('inside <style>')
+  expect(svgProblem(wrap('<style>a{}'))).toContain('no end tag')
+  expect(svgProblem(wrap('<rect hidden/>'))).toContain('no value')
+  expect(svgProblem(wrap('<rect onload="x()"/>'))).toContain('event-handler')
+  expect(svgProblem(wrap('<filter><feImage/></filter>'))).toContain('feimage')
+})
+
+test('an installed wallpaper whose file is gone falls back to the sky once, not every sync', async ($, on) => {
+  const aurora = entry('aurora', 'abc')
+  const w = await world(on, {}, { wallpaper: 'aurora', installed: [aurora] })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(w.themes[w.themes.length - 1]).toBe('sky')
+  expect(w.toasts.length).toBe(1)
+  expect(w.toasts[0]).toContain('install aurora')
+  const applied = w.themes.length
+
+  await w.clock.advance(20_000)
+  expect(w.themes.length).toBe(applied)
+  expect(w.toasts.length).toBe(1)
+})
+
+test('offline, the gallery shows the last catalog seen and asks the network once a while', async ($, on) => {
+  const old = { site: SITE, at: 0, data: { groups: [{ id: 'nature', label: 'Nature' }], wallpapers: [entry('aurora', 'abc')] } }
+  const w = await world(on, {}, { catalog: old }, true)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  await ui.press({ key: 'tab-gallery' })
+  expect(await ui.find({ type: 'Text', text: /Offline/ })).toBeDefined()
+  expect((await ui.find({ key: 'install-aurora' }))?.text).toBe('Install')
+  await ui.press({ key: 'tab-installed' })
+  await ui.press({ key: 'tab-gallery' })
+  expect(w.fetched.filter(url => url.endsWith('/catalog.json')).length).toBe(1)
   await ui.unmount()
 })

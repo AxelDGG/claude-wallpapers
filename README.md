@@ -17,7 +17,7 @@ Claude Code (or use the desktop app's bundled build) instead.
 From this repository as a marketplace:
 
 ```
-/plugin marketplace add <owner>/claude-wallpapers
+/plugin marketplace add AxelDGG/claude-wallpapers
 /plugin install wallpapers-for-claude@wallpapers-for-claude
 ```
 
@@ -79,6 +79,6 @@ claude plugin test .
 ```
 
 If the `claude` on your PATH is older, run the desktop app's bundled build instead, e.g.
-`%LOCALAPPDATA%\Claude-Data\<id>\claude-code.1.335\<hash>\claude.exe plugin test .`
+`%LOCALAPPDATA%\Claude-Data\<id>\claude-code\2.1.335\<hash>\claude.exe plugin test .`
 
 New wallpapers are made and published in the website's repository, not here.

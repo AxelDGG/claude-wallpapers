@@ -15,6 +15,8 @@ const PANE = 'wallpapers'
 const DEFAULT = 'sky'
 const SYNC_MS = 4000
 const CATALOG_TTL_MS = 10 * 60 * 1000
+/** How long a failed catalog fetch is remembered before the site is asked again. */
+const FAILURE_MEMORY_MS = 30 * 1000
 const FETCH_TIMEOUT_MS = 20_000
 /** Scene rules shared with the website. The app's hard limit is 131,072 characters. */
 const MAX_CHARS = 120_000
@@ -186,6 +188,63 @@ export function svgProblem(text: string): string | undefined {
     return "it doesn't end with </svg>"
   }
 
+  return backdropProblem(text)
+}
+
+/** Words the engine's Backdrop refuses (or that could hide what it refuses), compared lowercased. */
+const ENGINE_FORBIDDEN = [
+  'base64', 'feimage', '@font-face', '@import', 'image-set(', 'src(', 'cross-fade(',
+  '<!doctype', '<!entity', '<![cdata[', '<script',
+] as const
+
+/**
+ * The engine's own rules for a Backdrop's Svg, beyond the shared scene rules: a scene that
+ * breaks one would install fine and then draw nothing. Stricter than the engine in places.
+ */
+function backdropProblem(text: string): string | undefined {
+  const lower = text.toLowerCase()
+  const bad = ENGINE_FORBIDDEN.find(word => lower.includes(word))
+
+  if (bad !== undefined) {
+    return `it contains "${bad}", which the app refuses in a wallpaper`
+  }
+  if (/url\(\s*(?!['"]?\s*#)/i.test(text)) {
+    return 'it uses url() with something other than a local #fragment'
+  }
+  if (/&(?!(?:amp|lt|gt|quot|apos);)#?[a-z0-9]+;/i.test(text)) {
+    return 'it uses a character reference other than &amp; &lt; &gt; &quot; &apos;'
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) {
+    return 'it contains a control character'
+  }
+  if (/\son[a-z]+\s*=/i.test(text)) {
+    return 'it has an event-handler attribute (on...=)'
+  }
+  const opens = text.match(/<style[\s>]/gi)?.length ?? 0
+  const closes = text.match(/<\/style\s*>/gi)?.length ?? 0
+
+  if (opens !== closes) {
+    return 'it has a <style> with no end tag'
+  }
+  for (const [, body = ''] of text.matchAll(/<style[^>]*>([\s\S]*?)<\/style\s*>/gi)) {
+    if (body.includes('<')) {
+      return 'it has an element inside <style>'
+    }
+  }
+  const outside = text.replace(/<style[^>]*>[\s\S]*?<\/style\s*>/gi, '').replace(/<!--[\s\S]*?-->/g, '')
+
+  for (const [, attrs = ''] of outside.matchAll(/<[a-zA-Z][\w:.-]*((?:[^>"']|"[^"]*"|'[^']*')*)>/g)) {
+    for (const [, name = '', value] of attrs.replace(/\/\s*$/, '').matchAll(/([^\s=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+))?/g)) {
+      if (value === undefined) {
+        return `it has an attribute with no value (${name})`
+      }
+      if (/[<>]/.test(value)) {
+        return `its ${name} attribute holds < or >`
+      }
+    }
+  }
+
   return undefined
 }
 
@@ -278,7 +337,12 @@ async function svgOf($: EngineInterface, wallpaper: Wallpaper): Promise<string> 
   let svg = svgCache.get(wallpaper.id)
 
   if (svg === undefined) {
-    svg = await $.fs.read(await fileOf($, wallpaper.id))
+    svg = (await $.fs.read(await fileOf($, wallpaper.id))).trim()
+    const problem = svgProblem(svg)
+
+    if (problem !== undefined) {
+      throw new Error(`its file isn't a valid wallpaper (${problem})`)
+    }
     svgCache.set(wallpaper.id, svg)
   }
 
@@ -322,19 +386,54 @@ function lookOf(wallpaper: Wallpaper): { theme: ThemeColors; problems: string[] 
 // ---------------------------------------------------------------------------
 // The gallery
 
-/** The site's catalog, cached in the store for ten minutes. Throws an Error with a message for people. */
-async function catalogOf($: EngineInterface, fresh = false): Promise<Catalog> {
+/** The last failed catalog fetch, kept a while so an offline panel doesn't wait on every redraw. */
+let lastFailure: { site: string; at: number; error: Error } | undefined
+
+/**
+ * The site's catalog, cached in the store for ten minutes. When the site can't be reached,
+ * the last catalog seen is used (`isStale`), and the failure is remembered for a short while
+ * so redraws don't each wait on the network. `fresh` always asks the site and never falls back.
+ * Throws an Error with a message for people.
+ */
+async function loadCatalog($: EngineInterface, fresh = false): Promise<{ catalog: Catalog; isStale: boolean }> {
   const site = await siteOf($)
   const now = await $.clock.now()
   const cached = await $.store.get(STORE.catalog)
+  const kept = isRecord(cached) && cached.site === site && typeof cached.at === 'number' ? asCatalog(cached.data) : undefined
+  const keptAt = isRecord(cached) && typeof cached.at === 'number' ? cached.at : 0
 
-  if (!fresh && isRecord(cached) && cached.site === site && typeof cached.at === 'number' && now - cached.at < CATALOG_TTL_MS) {
-    const catalog = asCatalog(cached.data)
-
-    if (catalog !== undefined) {
-      return catalog
-    }
+  if (!fresh && kept !== undefined && now - keptAt < CATALOG_TTL_MS) {
+    return { catalog: kept, isStale: false }
   }
+  if (!fresh && lastFailure !== undefined && lastFailure.site === site && now - lastFailure.at < FAILURE_MEMORY_MS) {
+    if (kept !== undefined) {
+      return { catalog: kept, isStale: true }
+    }
+    throw lastFailure.error
+  }
+  try {
+    const catalog = await fetchCatalog($, site)
+
+    lastFailure = undefined
+    await $.store.set(STORE.catalog, { site, at: now, data: catalog })
+
+    return { catalog, isStale: false }
+  } catch (error) {
+    const failure = error instanceof Error ? error : new Error(String(error))
+
+    lastFailure = { site, at: now, error: failure }
+    if (!fresh && kept !== undefined) {
+      return { catalog: kept, isStale: true }
+    }
+    throw failure
+  }
+}
+
+async function catalogOf($: EngineInterface, fresh = false): Promise<Catalog> {
+  return (await loadCatalog($, fresh)).catalog
+}
+
+async function fetchCatalog($: EngineInterface, site: string): Promise<Catalog> {
   const url = `${site}/catalog.json`
   let response
 
@@ -358,7 +457,6 @@ async function catalogOf($: EngineInterface, fresh = false): Promise<Catalog> {
   if (catalog === undefined) {
     throw new Error(`The gallery's catalog at ${url} isn't in the expected format.`)
   }
-  await $.store.set(STORE.catalog, { site, at: now, data: catalog })
 
   return catalog
 }
@@ -558,8 +656,35 @@ async function resolve($: EngineInterface, id: string): Promise<string> {
   return id === 'off' ? 'off' : ((await find($, id))?.id ?? DEFAULT)
 }
 
-/** Shows a wallpaper by id, or clears it for 'off'. Unknown or unreadable ids show the sky. */
-async function show($: EngineInterface, id: string): Promise<string> {
+/**
+ * Shows the sky in place of a wallpaper that can't be shown, and moves the stored picks that
+ * name it (this chat's own, the global one) to the sky too, so the sync doesn't retry it every
+ * few seconds and the person is told once.
+ */
+async function fallBack($: EngineInterface, wallpaper: Wallpaper, reason: string, isToasted: boolean): Promise<string> {
+  const { value: own = '' } = await $.state.get({ plugin: 'wallpapers-for-claude', key: 'own' })
+
+  if (own === wallpaper.id) {
+    await $.state.set({ plugin: 'wallpapers-for-claude', key: 'own' }, DEFAULT, { lasts: 'transcript' })
+  }
+  if ((await $.store.get(STORE.global)) === wallpaper.id) {
+    await $.store.set(STORE.global, DEFAULT)
+  }
+  const text = `${wallpaper.title} ${reason}; showing ${BUILT_IN.title} instead. Reinstall it with /${COMMAND} install ${wallpaper.id}. ${await apply($, BUILT_IN)}`
+
+  if (isToasted) {
+    $.ui.toast(text)
+  }
+
+  return text
+}
+
+/**
+ * Shows a wallpaper by id, or clears it for 'off'. Unknown ids show the sky; one whose file is
+ * missing or can't be applied falls back to the sky for good (see fallBack). `isToasted` says
+ * so in a toast, for callers whose text nobody sees (the session start, the sync).
+ */
+async function show($: EngineInterface, id: string, isToasted = false): Promise<string> {
   if (id === 'off') {
     await $.theme.clear()
     await $.state.set({ plugin: 'wallpapers-for-claude', key: 'current' }, 'off')
@@ -570,8 +695,10 @@ async function show($: EngineInterface, id: string): Promise<string> {
 
   try {
     await svgOf($, wallpaper)
-  } catch {
-    return `${wallpaper.title}'s file is missing; showing ${BUILT_IN.title}. ${await apply($, BUILT_IN)}`
+  } catch (error) {
+    const reason = /ENOENT|not found|no such file/i.test(message(error)) ? "couldn't be found on disk" : `couldn't be read (${message(error)})`
+
+    return fallBack($, wallpaper, reason, isToasted)
   }
   try {
     return await apply($, wallpaper)
@@ -580,7 +707,7 @@ async function show($: EngineInterface, id: string): Promise<string> {
       throw error
     }
 
-    return `${wallpaper.title} couldn't be applied (${message(error)}); showing ${BUILT_IN.title}. ${await apply($, BUILT_IN)}`
+    return fallBack($, wallpaper, `couldn't be applied (${message(error)})`, isToasted)
   }
 }
 
@@ -633,7 +760,7 @@ async function sync($: EngineInterface): Promise<void> {
   const { value: now = '' } = await $.state.get({ plugin: 'wallpapers-for-claude', key: 'current' })
 
   if (want !== now) {
-    await show($, want)
+    await show($, want, true)
   }
 }
 
@@ -727,7 +854,7 @@ async function openPanel($: EngineInterface): Promise<string> {
 
 /** Runs a panel action and says how it went in a toast. */
 async function act($: EngineInterface, work: Promise<string>): Promise<void> {
-  $.ui.toast(await work)
+  $.ui.toast(await work.catch(error => `Something went wrong: ${message(error)}`))
   $.ui.invalidate('ui.render')
 }
 
@@ -826,7 +953,7 @@ export const register: Register = on => {
     }
 
     try {
-      await show($, await due($))
+      await show($, await due($), true)
     } catch (error) {
       $.ui.log(`${PLUGIN}: couldn't set the wallpaper (${message(error)})`)
     }
@@ -886,10 +1013,11 @@ export const register: Register = on => {
 
     if (tab === 'gallery') {
       let catalog: Catalog | undefined
+      let isStale = false
       let problem = ''
 
       try {
-        catalog = await catalogOf($)
+        ({ catalog, isStale } = await loadCatalog($))
       } catch (error) {
         problem = message(error)
       }
@@ -913,6 +1041,9 @@ export const register: Register = on => {
           <Text dimColor>
             Browse previews at <Link href={site}>{site.replace(/^https?:\/\//, '')}</Link>
           </Text>
+          {isStale ? (
+            <Text dimColor>Offline: showing the gallery as last seen.</Text>
+          ) : null}
           {catalog === undefined ? (
             <Box key="offline" flexDirection="column" gap={1}>
               <Text>The gallery isn't reachable right now. Your installed wallpapers still work.</Text>
