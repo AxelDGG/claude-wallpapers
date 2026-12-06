@@ -1,0 +1,5 @@
+{
+  "name": "paisajes-anime",
+  "owner": { "name": "Axel" },
+  "plugins": [{ "name": "paisajes-anime", "source": "./", "description": "Fondos de paisajes anime para la app de escritorio, con movimiento y colores a juego." }]
+}

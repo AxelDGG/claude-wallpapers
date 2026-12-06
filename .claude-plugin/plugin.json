@@ -1,0 +1,6 @@
+{
+  "name": "paisajes-anime",
+  "version": "0.2.0",
+  "description": "Fondos de paisajes anime para la app de escritorio, con nubes en movimiento y colores a juego.",
+  "types": "./types/index.d.ts"
+}

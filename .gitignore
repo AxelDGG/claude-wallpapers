@@ -1,0 +1,11 @@
+# Work folders with source wallpapers and renders (large, not part of the plugin)
+lote/
+candidatos/
+originales/
+*.png
+*.jpg
+__pycache__/
+node_modules/
+
+# Scenes generated from your own wallpapers stay local
+hooks/scenes/lote/
