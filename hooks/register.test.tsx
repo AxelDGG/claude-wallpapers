@@ -3,7 +3,6 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine as TestEngine } from 'claude-code/testing'
 
 import { svgProblem } from './register'
-import { SKY } from './scenes/sky'
 
 const SITE = 'https://claude-wallpapers.vercel.app'
 const DATA = '/data/wallpapers-for-claude'
@@ -102,7 +101,11 @@ async function world(on: On, files: Record<string, string>, store: Record<string
 
     return { value: { isDrawn: true, requestId: 'r' } }
   })
-  on('theme.clear', () => ({ value: { isDrawn: true, requestId: 'r' } }))
+  on('theme.clear', () => {
+    themes.push('off')
+
+    return { value: { isDrawn: true, requestId: 'r' } }
+  })
   on('ui.open', () => ({ value: { isPlaced: false, reason: 'test' } }))
   on('ui.panes', () => ({ value: [] }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -135,7 +138,7 @@ test('install downloads, stores and applies a wallpaper from the gallery', async
 
   const list = await run($, 'list')
   expect(list).toContain('aurora: Aurora')
-  expect(list).toContain('sky: Sky (built in)')
+  expect(list).toContain('Installed wallpapers (1)')
 })
 
 test('an invalid scene file is refused and nothing is written', async ($, on) => {
@@ -170,7 +173,7 @@ test('an unknown id and an unreachable gallery give clear messages', async ($, o
   expect(await run($, 'install aurora')).toContain('answered 404')
 })
 
-test('removing the wallpaper showing falls back to the sky', async ($, on) => {
+test('removing the wallpaper showing turns the wallpaper off', async ($, on) => {
   const w = await world(on, { aurora: GOOD_SVG })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -178,12 +181,13 @@ test('removing the wallpaper showing falls back to the sky', async ($, on) => {
   const text = await run($, 'remove aurora')
 
   expect(text).toContain('Removed Aurora')
+  expect(text).toContain('Wallpaper off')
   expect(w.disk.has('aurora.svg')).toBe(false)
-  expect(w.themes[w.themes.length - 1]).toBe('sky')
-  expect(await run($, 'list')).not.toContain('aurora')
+  expect(w.themes[w.themes.length - 1]).toBe('off')
+  expect(await run($, 'list')).toContain('No wallpapers installed yet')
 })
 
-test('values stored by the old paisajes-anime version fall back to the sky', async ($, on) => {
+test('values stored by the old paisajes-anime version leave the wallpaper off', async ($, on) => {
   const w = await world(on, { aurora: GOOD_SVG }, {
     wallpaper: 'cielo',
     installed: [{ id: 'Not An Id!' }, 'garbage', 42],
@@ -192,9 +196,11 @@ test('values stored by the old paisajes-anime version fall back to the sky', asy
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
 
-  expect(w.themes[w.themes.length - 1]).toBe('sky')
-  const list = await run($, 'list')
-  expect(list).toContain('Installed wallpapers (1)')
+  expect(w.themes).toEqual(['off'])
+  expect(w.toasts.length).toBe(0)
+  expect(await run($, 'list')).toContain('No wallpapers installed yet')
+  await w.clock.advance(20_000)
+  expect(w.themes).toEqual(['off'])
 })
 
 const PANE = {
@@ -240,8 +246,24 @@ test('the gallery tab says so when the catalog cannot be fetched', async ($, on)
   await ui.unmount()
 })
 
-test('the built-in sky keeps every scene and engine rule', () => {
-  expect(svgProblem(SKY)).toBeUndefined()
+test('a fresh install shows no wallpaper and points to the gallery', async ($, on) => {
+  const w = await world(on, { aurora: GOOD_SVG })
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(w.themes).toEqual(['off'])
+  expect(w.toasts.length).toBe(0)
+  for (const args of ['', 'list', 'random', 'next']) {
+    expect(await run($, args)).toContain('No wallpapers installed yet. Open the Gallery tab or run /wallpaper web.')
+  }
+  expect(w.themes).toEqual(['off'])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+
+  expect(await ui.find({ type: 'Text', text: /No wallpapers installed yet/ })).toBeDefined()
+  expect(await ui.find({ key: 'random' })).toBeUndefined()
+  await ui.press({ key: 'go-gallery' })
+  expect((await ui.find({ key: 'install-aurora' }))?.text).toBe('Install')
+  await ui.unmount()
 })
 
 test('scenes the app would refuse to draw are rejected', () => {
@@ -259,14 +281,16 @@ test('scenes the app would refuse to draw are rejected', () => {
   expect(svgProblem(wrap('<filter><feImage/></filter>'))).toContain('feimage')
 })
 
-test('an installed wallpaper whose file is gone falls back to the sky once, not every sync', async ($, on) => {
+test('an installed wallpaper whose file is gone turns the wallpaper off once, not every sync', async ($, on) => {
   const aurora = entry('aurora', 'abc')
   const w = await world(on, {}, { wallpaper: 'aurora', installed: [aurora] })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  expect(w.themes[w.themes.length - 1]).toBe('sky')
+  expect(w.themes).toEqual(['off'])
   expect(w.toasts.length).toBe(1)
+  expect(w.toasts[0]).toContain('wallpaper is off')
   expect(w.toasts[0]).toContain('install aurora')
+  expect(await run($, 'list')).toContain('  aurora: Aurora')
   const applied = w.themes.length
 
   await w.clock.advance(20_000)

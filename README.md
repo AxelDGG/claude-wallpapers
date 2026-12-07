@@ -1,8 +1,9 @@
 # wallpapers-for-claude
 
 Animated wallpapers for the Claude desktop app (plugin `wallpapers-for-claude`, repository `claude-wallpapers`). A scene (pure, animated SVG) is drawn behind the chat and the
-whole app is recolored to match it. One wallpaper, **Sky**, is built in and works offline; the rest are downloaded
-on demand from the gallery at **https://claude-wallpapers.vercel.app**.
+whole app is recolored to match it. Wallpapers are downloaded on demand from the gallery at
+**https://claude-wallpapers.vercel.app**; once installed they work offline. None is bundled: until you install one,
+the plugin leaves the app's own background alone, and `/wallpaper` points you to the Gallery tab.
 
 > Unofficial: a community mod, not made or endorsed by Anthropic.
 
@@ -39,7 +40,7 @@ the chat.
 | `/wallpaper list` | List installed wallpapers. |
 | `/wallpaper web` | Link to the gallery website. |
 | `/wallpaper install <id>` | Download a wallpaper from the gallery, then apply it. The website's copy button gives you this command. |
-| `/wallpaper remove <id>` | Delete an installed wallpaper (if it was showing, Sky takes its place). |
+| `/wallpaper remove <id>` | Delete an installed wallpaper (if it was showing, the wallpaper turns off). |
 | `/wallpaper update` | Re-download installed wallpapers that changed on the gallery. |
 | `/wallpaper random` / `next` | Apply a random / the next installed wallpaper. |
 | `/wallpaper off` | No wallpaper; the app's own theme. |
@@ -52,6 +53,8 @@ the chat.
 
 Installed scenes are written to the plugin's data folder (`CLAUDE_PLUGIN_DATA`, kept across plugin updates) as
 `<id>.svg`; their names, colors and checksums are kept in the plugin's store. The catalog is cached for ten minutes.
+If the wallpaper showing can't be read any more (its file was deleted, say), the wallpaper turns off and one toast
+says how to reinstall it.
 
 Every downloaded file is checked before it is written: it must start with `<svg`, be at most 120,000 characters,
 match the catalog's SHA-256, and contain none of `<?`, `href`, `data:`, `<image`, `foreignObject` or a backslash.
@@ -66,7 +69,6 @@ hooks/hooks.json                  names the hooks module
 hooks/register.tsx                the command, panel, downloads and backdrop
 hooks/register.test.tsx           tests (claude plugin test .)
 hooks/make-colors.js              app colors from a few anchors (generated; don't edit)
-hooks/scenes/sky.ts               the built-in Sky scene
 types/index.d.ts                  the values kept in $.state
 ```
 

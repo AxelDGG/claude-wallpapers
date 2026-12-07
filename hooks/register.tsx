@@ -2,7 +2,6 @@ import type { EngineInterface, Register, ThemeBackdropGlass, ThemeColors } from 
 
 import type { Tab } from '../types'
 import { makeColors } from './make-colors.js'
-import { SKY } from './scenes/sky'
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -12,7 +11,8 @@ const PLUGIN = 'wallpapers-for-claude'
 const SITE = 'https://claude-wallpapers.vercel.app'
 const COMMAND = 'wallpaper'
 const PANE = 'wallpapers'
-const DEFAULT = 'sky'
+/** The pick that means no wallpaper: what a fresh install shows, and what anything unknown falls to. */
+const OFF = 'off'
 const SYNC_MS = 4000
 const CATALOG_TTL_MS = 10 * 60 * 1000
 /** How long a failed catalog fetch is remembered before the site is asked again. */
@@ -39,7 +39,7 @@ type Anchors = { 'surface-0': string; 'text-primary': string } & Partial<
 >
 type Roles = Partial<Record<'accent' | 'danger' | 'success' | 'warning' | 'pro', string>>
 
-/** One wallpaper's description: a catalog entry, an installed one, or the built-in sky. */
+/** One wallpaper's description: a catalog entry or an installed one. */
 type Wallpaper = {
   id: string
   group: string
@@ -56,19 +56,8 @@ type Wallpaper = {
 
 type Catalog = { groups: { id: string; label: string }[]; wallpapers: Wallpaper[] }
 
-const BUILT_IN: Wallpaper = {
-  id: DEFAULT,
-  group: 'built-in',
-  title: 'Sky',
-  blurb: 'A clear sky over green hills: clouds drift slowly, the sun breathes and the grass sways.',
-  glass: { blur: 18, tint: '#eaf2fc', opacity: 0.5 },
-  window: 'light',
-  anchors: {
-    'surface-0': '#e6effa', 'surface-1': '#eff5fc', 'surface-2': '#f7fafe', 'surface-3': '#f7fafe',
-    'text-primary': '#0e1d3b', 'text-secondary': '#2a3c60', 'text-muted': '#475878',
-  },
-  roles: { accent: '#1858c8', danger: '#c0392b', success: '#3d8a34', warning: '#b7791f', pro: '#6a52c4' },
-}
+/** What `/wallpaper` and the panel say while nothing is installed. */
+const NONE_YET = `No wallpapers installed yet. Open the Gallery tab or run /${COMMAND} web.`
 
 // ---------------------------------------------------------------------------
 // Checking what comes from the network or from older versions' storage
@@ -159,7 +148,7 @@ function asCatalog(value: unknown): Catalog | undefined {
   const wallpapers = value.wallpapers.flatMap(entry => {
     const wallpaper = asWallpaper(entry)
 
-    if (wallpaper === undefined || wallpaper.id === DEFAULT || seen.has(wallpaper.id)) {
+    if (wallpaper === undefined || wallpaper.id === OFF || seen.has(wallpaper.id)) {
       return []
     }
     seen.add(wallpaper.id)
@@ -295,7 +284,7 @@ async function installedList($: EngineInterface): Promise<Wallpaper[]> {
   return stored.flatMap(entry => {
     const wallpaper = asWallpaper(entry)
 
-    if (wallpaper === undefined || wallpaper.id === DEFAULT || seen.has(wallpaper.id)) {
+    if (wallpaper === undefined || wallpaper.id === OFF || seen.has(wallpaper.id)) {
       return []
     }
     seen.add(wallpaper.id)
@@ -308,9 +297,9 @@ async function saveInstalled($: EngineInterface, list: readonly Wallpaper[]): Pr
   await $.store.set(STORE.installed, list)
 }
 
-/** Every wallpaper this machine can show: the built-in sky, then the installed ones. */
+/** Every wallpaper this machine can show: the installed ones, oldest first. */
 async function all($: EngineInterface): Promise<Wallpaper[]> {
-  return [BUILT_IN, ...(await installedList($))]
+  return installedList($)
 }
 
 async function find($: EngineInterface, name: string): Promise<Wallpaper | undefined> {
@@ -331,9 +320,6 @@ function forget(id: string): void {
 }
 
 async function svgOf($: EngineInterface, wallpaper: Wallpaper): Promise<string> {
-  if (wallpaper.id === DEFAULT) {
-    return SKY
-  }
   let svg = svgCache.get(wallpaper.id)
 
   if (svg === undefined) {
@@ -506,8 +492,8 @@ async function install($: EngineInterface, raw: string): Promise<string> {
   if (id === undefined) {
     return `"${raw.trim()}" isn't a wallpaper id: ids use only a-z, 0-9 and "-".`
   }
-  if (id === DEFAULT) {
-    return `"${DEFAULT}" is built in. ${await pick($, DEFAULT)}`
+  if (id === OFF) {
+    return `"${OFF}" isn't a wallpaper: /${COMMAND} off turns the wallpaper off.`
   }
   try {
     const site = await siteOf($)
@@ -532,13 +518,9 @@ async function install($: EngineInterface, raw: string): Promise<string> {
   }
 }
 
-/** Removes an installed wallpaper; if it was showing, the sky takes its place. */
+/** Removes an installed wallpaper; if it was showing, the wallpaper goes off. */
 async function remove($: EngineInterface, raw: string): Promise<string> {
   const id = cleanId(raw)
-
-  if (id === DEFAULT) {
-    return `"${DEFAULT}" is built in and can't be removed.`
-  }
   const list = await installedList($)
   const gone = list.find(wallpaper => wallpaper.id === id)
 
@@ -555,18 +537,11 @@ async function remove($: EngineInterface, raw: string): Promise<string> {
   }
   const lines = [`Removed ${gone.title}.`]
 
-  if ((await $.store.get(STORE.global)) === id) {
-    await $.store.set(STORE.global, DEFAULT)
-  }
-  const { value: own = '' } = await $.state.get({ plugin: 'wallpapers-for-claude', key: 'own' })
-
-  if (own === id) {
-    await $.state.set({ plugin: 'wallpapers-for-claude', key: 'own' }, DEFAULT, { lasts: 'transcript' })
-  }
+  await dropPicks($, id)
   const { value: current = '' } = await $.state.get({ plugin: 'wallpapers-for-claude', key: 'current' })
 
   if (current === id) {
-    lines.push(await show($, DEFAULT))
+    lines.push(await show($, OFF))
   }
   $.ui.invalidate('ui.render')
 
@@ -651,26 +626,31 @@ async function apply($: EngineInterface, wallpaper: Wallpaper): Promise<string> 
     : `${wallpaper.title} saved, but this window doesn't draw wallpapers (${set.reason}).`
 }
 
-/** What an id resolves to here: 'off', an installed id, or the sky for anything unknown. */
+/** What an id resolves to here: an installed id, or 'off' for 'off' and anything unknown. */
 async function resolve($: EngineInterface, id: string): Promise<string> {
-  return id === 'off' ? 'off' : ((await find($, id))?.id ?? DEFAULT)
+  return id === OFF ? OFF : ((await find($, id))?.id ?? OFF)
+}
+
+/** Moves the stored picks that name a wallpaper (this chat's own, the global one) to 'off'. */
+async function dropPicks($: EngineInterface, id: string): Promise<void> {
+  const { value: own = '' } = await $.state.get({ plugin: 'wallpapers-for-claude', key: 'own' })
+
+  if (own === id) {
+    await $.state.set({ plugin: 'wallpapers-for-claude', key: 'own' }, OFF, { lasts: 'transcript' })
+  }
+  if ((await $.store.get(STORE.global)) === id) {
+    await $.store.set(STORE.global, OFF)
+  }
 }
 
 /**
- * Shows the sky in place of a wallpaper that can't be shown, and moves the stored picks that
- * name it (this chat's own, the global one) to the sky too, so the sync doesn't retry it every
- * few seconds and the person is told once.
+ * Turns the wallpaper off in place of one that can't be shown, and moves the stored picks that
+ * name it to 'off' too, so the sync doesn't retry it every few seconds and the person is told once.
  */
 async function fallBack($: EngineInterface, wallpaper: Wallpaper, reason: string, isToasted: boolean): Promise<string> {
-  const { value: own = '' } = await $.state.get({ plugin: 'wallpapers-for-claude', key: 'own' })
-
-  if (own === wallpaper.id) {
-    await $.state.set({ plugin: 'wallpapers-for-claude', key: 'own' }, DEFAULT, { lasts: 'transcript' })
-  }
-  if ((await $.store.get(STORE.global)) === wallpaper.id) {
-    await $.store.set(STORE.global, DEFAULT)
-  }
-  const text = `${wallpaper.title} ${reason}; showing ${BUILT_IN.title} instead. Reinstall it with /${COMMAND} install ${wallpaper.id}. ${await apply($, BUILT_IN)}`
+  await dropPicks($, wallpaper.id)
+  await show($, OFF)
+  const text = `${wallpaper.title} ${reason}, so the wallpaper is off. Reinstall it with /${COMMAND} install ${wallpaper.id}.`
 
   if (isToasted) {
     $.ui.toast(text)
@@ -680,19 +660,20 @@ async function fallBack($: EngineInterface, wallpaper: Wallpaper, reason: string
 }
 
 /**
- * Shows a wallpaper by id, or clears it for 'off'. Unknown ids show the sky; one whose file is
- * missing or can't be applied falls back to the sky for good (see fallBack). `isToasted` says
- * so in a toast, for callers whose text nobody sees (the session start, the sync).
+ * Shows a wallpaper by id, or clears it for 'off' and for ids that aren't installed (such as
+ * values an older version stored). One whose file is missing or can't be applied turns the
+ * wallpaper off for good (see fallBack); `isToasted` says so in a toast, for callers whose text
+ * nobody sees (the session start, the sync).
  */
 async function show($: EngineInterface, id: string, isToasted = false): Promise<string> {
-  if (id === 'off') {
+  const wallpaper = id === OFF ? undefined : await find($, id)
+
+  if (wallpaper === undefined) {
     await $.theme.clear()
-    await $.state.set({ plugin: 'wallpapers-for-claude', key: 'current' }, 'off')
+    await $.state.set({ plugin: 'wallpapers-for-claude', key: 'current' }, OFF)
 
     return 'Wallpaper off.'
   }
-  const wallpaper = (await find($, id)) ?? BUILT_IN
-
   try {
     await svgOf($, wallpaper)
   } catch (error) {
@@ -703,19 +684,15 @@ async function show($: EngineInterface, id: string, isToasted = false): Promise<
   try {
     return await apply($, wallpaper)
   } catch (error) {
-    if (wallpaper.id === DEFAULT) {
-      throw error
-    }
-
     return fallBack($, wallpaper, `couldn't be applied (${message(error)})`, isToasted)
   }
 }
 
-/** The global wallpaper, the one every chat without its own shows. */
+/** The global wallpaper, the one every chat without its own shows; 'off' until one is picked. */
 async function globalId($: EngineInterface): Promise<string> {
   const stored = await $.store.get(STORE.global)
 
-  return typeof stored === 'string' && stored !== '' ? stored : DEFAULT
+  return typeof stored === 'string' && stored !== '' ? stored : OFF
 }
 
 async function scopeOf($: EngineInterface): Promise<Scope> {
@@ -768,26 +745,31 @@ async function randomize($: EngineInterface): Promise<string> {
   const { value: now = '' } = await $.state.get({ plugin: 'wallpapers-for-claude', key: 'current' })
   const list = await all($)
   const others = list.filter(wallpaper => wallpaper.id !== now)
-  const wallpaper = others[Math.floor(Math.random() * others.length)] ?? BUILT_IN
+  const wallpaper = others[Math.floor(Math.random() * others.length)] ?? list[0]
 
-  return pick($, wallpaper.id)
+  return wallpaper === undefined ? NONE_YET : pick($, wallpaper.id)
 }
 
 async function advance($: EngineInterface): Promise<string> {
   const { value: now = '' } = await $.state.get({ plugin: 'wallpapers-for-claude', key: 'current' })
   const list = await all($)
   const at = list.findIndex(wallpaper => wallpaper.id === now)
+  const wallpaper = list[(at + 1) % list.length]
 
-  return pick($, (list[(at + 1) % list.length] ?? BUILT_IN).id)
+  return wallpaper === undefined ? NONE_YET : pick($, wallpaper.id)
 }
 
 async function listText($: EngineInterface): Promise<string> {
   const { value: now = '' } = await $.state.get({ plugin: 'wallpapers-for-claude', key: 'current' })
   const list = await all($)
+
+  if (list.length === 0) {
+    return `${NONE_YET}\nBrowse them at ${await siteOf($)}.`
+  }
   const lines = [`Installed wallpapers (${list.length}):`]
 
   for (const wallpaper of list) {
-    lines.push(`  ${wallpaper.id === now ? '*' : ' '} ${wallpaper.id}: ${wallpaper.title}${wallpaper.id === DEFAULT ? ' (built in)' : ''}`)
+    lines.push(`  ${wallpaper.id === now ? '*' : ' '} ${wallpaper.id}: ${wallpaper.title}`)
   }
   lines.push(`More at ${await siteOf($)}: copy one's command, e.g. /${COMMAND} install <id>.`)
 
@@ -849,7 +831,11 @@ async function openPanel($: EngineInterface): Promise<string> {
   const opened = await $.ui.open({ id: PANE, title: 'Wallpapers', focus: true })
   $.ui.invalidate('ui.render')
 
-  return opened.isPlaced ? 'Wallpapers panel open.' : `This window doesn't show panels yet.\n${await listText($)}`
+  if (!opened.isPlaced) {
+    return `This window doesn't show panels yet.\n${await listText($)}`
+  }
+
+  return (await all($)).length === 0 ? `Wallpapers panel open. ${NONE_YET}` : 'Wallpapers panel open.'
 }
 
 /** Runs a panel action and says how it went in a toast. */
@@ -1126,11 +1112,9 @@ export const register: Register = on => {
             <Button key={`name-${wallpaper.id}`} plain dimColor={!isOn} onPress={() => act($, pick($, wallpaper.id))}>
               {isOn ? `✓ ${wallpaper.title}` : wallpaper.title}
             </Button>
-            {wallpaper.id === DEFAULT ? null : (
-              <Button key={`remove-${wallpaper.id}`} plain dimColor onPress={() => act($, remove($, wallpaper.id))}>
-                Remove
-              </Button>
-            )}
+            <Button key={`remove-${wallpaper.id}`} plain dimColor onPress={() => act($, remove($, wallpaper.id))}>
+              Remove
+            </Button>
           </Box>
         </Box>
       )
@@ -1144,13 +1128,22 @@ export const register: Register = on => {
             {pair.map(card)}
           </Box>
         ))}
-        {list.length > 1 ? null : (
-          <Text dimColor>Only the built-in sky so far. Open the Gallery tab to install more.</Text>
+        {list.length > 0 ? null : (
+          <Box key="empty" flexDirection="column" gap={1}>
+            <Text>{NONE_YET}</Text>
+            <Button key="go-gallery" variant="primary" onPress={() => setTab('gallery')}>
+              Browse the gallery
+            </Button>
+          </Box>
         )}
         <Box flexDirection="row" gap={1} marginTop={1}>
-          <Button key="random" variant="secondary" dimColor onPress={() => act($, randomize($))}>Random</Button>
-          <Button key="next" variant="secondary" dimColor onPress={() => act($, advance($))}>Next</Button>
-          <Button key="off" variant="secondary" dimColor onPress={() => act($, pick($, 'off'))}>Off</Button>
+          {list.length === 0 ? null : (
+            <Button key="random" variant="secondary" dimColor onPress={() => act($, randomize($))}>Random</Button>
+          )}
+          {list.length === 0 ? null : (
+            <Button key="next" variant="secondary" dimColor onPress={() => act($, advance($))}>Next</Button>
+          )}
+          <Button key="off" variant="secondary" dimColor onPress={() => act($, pick($, OFF))}>Off</Button>
         </Box>
       </Box>
     )
